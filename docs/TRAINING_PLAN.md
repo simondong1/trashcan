@@ -15,7 +15,7 @@ decides what is worth training at all.
 | Edge | Real? | What it needs |
 |---|---|---|
 | **Speed on the play itself** | Not for you with free data. ESPN wall-clock is when the play happened; the API, TV and streams arrive later. People courtside and on official low-latency feeds have already traded. | Paid low-latency feed (Sportradar / Genius / league feeds). Out of scope here. |
-| **Cross-venue arbitrage** (Kalshi vs Polymarket on the same game) | Yes but small and short-lived. Gaps of 1-3¢ are common; after fees (Kalshi 0.07·p·(1-p), Polymarket sports 0.05·p·(1-p)) and spread, positive-edge moments are rare and mostly in the last minutes. | Second-level order books on both venues (`record`), accounts on both, fast execution, care with rules. |
+| **Cross-venue arbitrage** (Kalshi vs Polymarket on the same game) | Yes but small and short-lived. The median Kalshi-Polymarket gap is 0.5¢ (p90 2.5¢, p99 5.5¢); after fees (Kalshi 0.07·p·(1-p), Polymarket sports 0.05·p·(1-p)) and spread, positive-edge moments are rare and mostly in the last minutes. | Second-level order books on both venues (`record`), accounts on both, fast execution, care with rules. |
 | **Behavioral mispricing** (overreaction to runs, favourite-longshot bias, stale quotes after big swings, retail flow) | Plausible and measurable. The data here lets you test each one with game-clustered errors before you trust it. | The aligned dataset + `analyze`. |
 | **Better fair value** (model + text the market is slow to read: injuries, foul trouble, ejections, garbage time) | This is where a model, and possibly an LLM, earns its keep. | Many seasons of play-by-play (free) + market history (this repo) + a text source. |
 | **Being the maker, not the taker** | Often the largest edge in practice: you earn the spread (and Polymarket maker rebates) instead of paying it, and use the model to decide where to quote. | Model fair value + inventory/risk logic + order-book data. |
@@ -160,16 +160,49 @@ the information that markets are slowest to absorb.
 
 ## 7. Current baseline results
 
-Fill-in values below come from `data/reports/nba_behavior.md` and
-`data/reports/nba_baseline.md` produced by this repo; rerun after collecting
-more data. RESULTS_PLACEHOLDER
+From `pmlive analyze` and `pmlive train` on NBA data collected 2026-12-05
+(full reports are written to `data/reports/`). Preseason excluded.
+
+### Data gathered
+
+| | |
+|---|---|
+| Market-era games (2025-26 incl. play-in/playoffs, 2026-27 to Dec 4) | 1,791 — Kalshi matched 1,753, Polymarket 1,780 |
+| Games with full tick data | 1,470 — **39.7M Kalshi trades**, **5.5M Polymarket fills** from 151k wallets |
+| Play-by-play only (2022-23 to 2024-25) | 4,111 games (fair-value training) |
+| Aligned in-game rows | 712,786 (630k with second-level Kalshi quotes) |
+| Game-state rows (fair model) | 2.43M |
+| LLM export (every 8th play) | 64,396 train · 5,097 val (2026 playoffs) · 10,958 test (2026-27 season, after Qwen3.5's release) |
+
+### Findings
+
+| Question | Result | Verdict |
+|---|---|---|
+| Who is calibrated best? (637k rows) | log loss: Kalshi mid **0.4315**, Polymarket 0.4312, ESPN win prob 0.4431 | The market is the bar; ESPN's model is clearly worse. |
+| Favourite-longshot bias, late game | At the *mid*, favourites at 70-90¢ in the last 3 min won 6-7¢ more often than priced (t 2.4-3.2). As a strategy (buy at ask, pay fee, one entry per game per bucket): **2025-26 negative in every bucket; 2026-27 +1 to +5¢ with t ≤ 2.1** | Not robust. Edge at the mid disappears after spread and fees. Monitor 2026-27. |
+| Overreaction to runs | No overreaction. Slight continuation: +0.6¢ over 5 min after a home 8-0 run (t 3.0); +0.3¢ after a ≥4¢ move in 60 s (t 4.9) | Real but far below spread + fee (~1.5¢+) for a taker. Useful for a maker: don't quote against a move. May partly be quote-reconstruction lag. |
+| Taker order-flow imbalance | 5-min imbalance ≥ 50% predicts +0.1¢ (t 1.6) | Nothing. |
+| Lead-lag between venues | When they differ by ≥2¢, Polymarket's last price closes 2.7¢ of the gap in 5 min (t 36), Kalshi 0.4¢ (t 5.6) | Kalshi leads NBA price discovery. Partly Polymarket last-trade staleness; if PM's *resting orders* lag too, that is a pick-off/arb opportunity. Needs `record` data. |
+| Cross-venue arb (approximate) | |PM − Kalshi| median 0.5¢, p99 5.5¢. 5% of rows show positive edge after fees (assumed 0.5¢ PM half-spread), 11% in the last 2 min | Upper bound. Confirm with recorded books and depth before believing any of it. |
+| "Smart" vs "dumb" Polymarket wallets | 40% of $ volume from wallets with negative ROI; ROI does not persist from the first half of the sample to the second (Spearman −0.006) | Past PnL alone doesn't identify sharp wallets. Try richer wallet features (timing vs. price moves, size, maker/taker). |
+| Models (test: 367 games, 2026 playoffs + 2026-27) | log loss: Kalshi mid **0.4416**, market-residual GBM 0.4418, ESPN 0.4490, state-only fair GBM 0.4657 | No model beats the market. The residual GBM found nothing durable to correct. |
+| Backtests (taker, hold to settlement, Kalshi fee) | Residual model: −2.2¢ to +0.3¢/contract, all |t| < 0.7. Fair model: −2.5 to −3.4¢ (t ≈ −1.5) | No edge. (An earlier, smaller sample showed the fair model at +4¢; with 6× the data it flipped. Small samples lie.) |
+
+**Bottom line.** On NBA moneylines, with free data and taker execution, the
+market was efficient to within spread + fees on everything tested here. That
+changes what to train for. Edge, if it exists, will come from:
+1. **Information the market doesn't have yet.** This is the case for the LLM reading text (section 5).
+2. **Being the maker:** earn the spread and use the models only to decide where to quote.
+3. **Polymarket lagging Kalshi**, if the recorded books confirm it.
+4. **Thinner markets:** college basketball, smaller leagues, props. Rerun all of this with `--league cbb`.
+5. **Faster or better data**, such as a sharp-book in-play feed.
 
 ---
 
 ## 8. Next steps checklist
 
 - [ ] Run `record` for every NBA/CBB/NHL slate from now on.
-- [ ] Backfill Kalshi + Polymarket **trades** for the 2025-26 NBA season (`collect` without `--no-trades`; ~1-2 min per game), giving roughly 10× more fresh-quote rows.
+- [ ] Run the same pipeline for `cbb` (thousands of thinly traded games) and `nhl`; edges are more likely where liquidity is thin.
 - [ ] Collect 5+ seasons of ESPN play-by-play per league for the fair model.
 - [ ] Add a sharp-book in-play odds feed as a feature.
 - [ ] Stage 2 residual/drift models with the latency curve and wallet-flow features.

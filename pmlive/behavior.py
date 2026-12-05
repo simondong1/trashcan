@@ -57,6 +57,29 @@ def calibration(df: pd.DataFrame, price_col: str = "k_mid") -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def late_favorite(df: pd.DataFrame, last_secs: int = 300) -> pd.DataFrame:
+    """Strategy test for the late-game favourite-longshot bias: in the last
+    `last_secs` of regulation, buy the favourite at the ask (Kalshi taker fee
+    included) the first time its price enters each bucket; hold to
+    settlement. Reported per season so you can see if it holds out of sample."""
+    from .fees import kalshi_fee
+    d = df[(df["sec_left"] <= last_secs) & ~df["is_ot"] & df["k_fresh"]].dropna(subset=["k_bid", "k_ask"]).copy()
+    home_fav = d["k_mid"] >= 0.5
+    d["fav_ask"] = np.where(home_fav, d["k_ask"], 1 - d["k_bid"])
+    d["fav_win"] = np.where(home_fav, d["home_win"], 1 - d["home_win"])
+    d["bucket"] = pd.cut(d["fav_ask"], [0.6, 0.7, 0.8, 0.9, 0.95, 0.98], right=False)
+    d = d.dropna(subset=["bucket"]).sort_values("t_dec")
+    first = d.groupby(["espn_id", "bucket"], observed=True).head(1).copy()
+    first["pnl"] = first["fav_win"] - first["fav_ask"] - kalshi_fee(first["fav_ask"])
+    first["season"] = np.where(first["date"].astype(str) < "2026-07-01", "2025-26", "2026-27")
+    rows = []
+    for (season, b), g in first.groupby(["season", "bucket"], observed=True):
+        m, se, n = clustered(g["pnl"], g["espn_id"])
+        rows.append({"season": season, "fav_ask": str(b), "trades": len(g), "avg_ask": g["fav_ask"].mean(),
+                     "win_rate": g["fav_win"].mean(), "pnl_after_fee": m, "se": se, "t": m / se if se else np.nan})
+    return pd.DataFrame(rows)
+
+
 def overreaction(df: pd.DataFrame, run: int = 8, horizon: int = 300) -> list[str]:
     out = []
     d = df.dropna(subset=["k_mid", f"k_mid_p{horizon}"]).copy()
@@ -172,6 +195,9 @@ def report(league: League, rebuild: bool = True) -> str:
     if len(late):
         lines.append("\nLast 3 minutes of regulation only (fresh quotes):")
         lines.append(calibration(late).round(4).to_string(index=False))
+    lines.append("")
+    lines.append("## Strategy check: buy the favourite in the last 5 min of regulation (ask + fee, 1 entry per game per bucket)")
+    lines.append(late_favorite(fresh).round(4).to_string(index=False))
     lines.append("")
     lines.append("## Overreaction / momentum")
     lines += overreaction(fresh)
