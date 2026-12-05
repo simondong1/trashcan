@@ -88,6 +88,8 @@ def render(league: League, r, recent: list[str], with_espn_wp: bool = True) -> s
 def export(league: League, every: int = 8, n_recent: int = 5, splits=(0.7, 0.85)) -> str:
     df = load(league)
     df = df.dropna(subset=["home_win", "k_mid"]).sort_values(["espn_id", "ts"])
+    if "season_type" in df:
+        df = df[df["season_type"] != 1]  # no preseason
     # sparse sampling: rows of one game are nearly duplicates
     df = df[df.groupby("espn_id").cumcount() % every == 0]
     dates = sorted(df["date"].astype(str).unique())

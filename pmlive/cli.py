@@ -36,6 +36,7 @@ def main(argv=None):
     t = sub.add_parser("train", help="fair-value model + backtest vs market prices")
     t.add_argument("--league", default="nba")
     t.add_argument("--test-frac", type=float, default=0.3)
+    t.add_argument("--latency", type=float, default=15.0)
 
     s = sub.add_parser("scan-arb", help="live cross-venue arbitrage snapshot for today's games")
     s.add_argument("--league", default="nba")
@@ -71,7 +72,7 @@ def main(argv=None):
         print(report(lg))
     elif args.cmd == "train":
         from .models.fair_value import train_and_backtest
-        print(train_and_backtest(lg, test_frac=args.test_frac))
+        print(train_and_backtest(lg, test_frac=args.test_frac, latency_s=args.latency))
     elif args.cmd == "scan-arb":
         from .arb import live_scan
         live_scan(lg, min_edge=args.min_edge)

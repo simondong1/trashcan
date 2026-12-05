@@ -100,9 +100,14 @@ def _k_quotes(df: pd.DataFrame, ktr, kh, ka, offset_s: float, sfx: str) -> pd.Da
         bid_ok = ((now - pd.to_datetime(tmp["bid_ts"], utc=True)).dt.total_seconds() <= FRESH_S).to_numpy()
         ask_tr = np.where(ask_ok, tmp["ask_tr"].to_numpy(float), np.nan)
         bid_tr = np.where(bid_ok, tmp["bid_tr"].to_numpy(float), np.nan)
-        # A newer sell above an older buy means the ask moved up (and vice versa).
-        t_ask = np.fmax(ask_tr, bid_tr + TICK)
-        t_bid = np.fmin(bid_tr, ask_tr - TICK)
+        # The side that traded most recently is the current quote; the other
+        # side is only moved if it is now inconsistent with it (e.g. a newer
+        # sell above an older buy means the ask moved up to at least sell+tick).
+        a_ts = pd.to_datetime(tmp["ask_ts"], utc=True).to_numpy()
+        b_ts = pd.to_datetime(tmp["bid_ts"], utc=True).to_numpy()
+        ask_newer = np.where(np.isnan(bid_tr), True, np.where(np.isnan(ask_tr), False, a_ts >= b_ts))
+        t_ask = np.where(ask_newer, np.where(np.isnan(ask_tr), bid_tr + TICK, ask_tr), np.fmax(ask_tr, bid_tr + TICK))
+        t_bid = np.where(ask_newer, np.fmin(bid_tr, ask_tr - TICK), np.where(np.isnan(bid_tr), ask_tr - TICK, bid_tr))
         fresh = ask_ok | bid_ok
         ask = np.where(fresh, t_ask, cask)
         bid = np.where(fresh, t_bid, cbid)

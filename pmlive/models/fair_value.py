@@ -53,12 +53,13 @@ def features(df: pd.DataFrame) -> pd.DataFrame:
     x["lead_per_rt"] = df["score_diff"] / np.sqrt(df["sec_left"].fillna(0) + 30)
     # points the pregame spread still "expects" the home team to add
     x["exp_margin_left"] = -df["pre_spread_home"] * df["frac_left"]
-    x["k_logit"] = _logit(df["k_mid"])
-    x["pm_minus_k"] = df["pm_px"] - df["k_mid"]
-    x["k_spread"] = df["k_ask"] - df["k_bid"]
+    col = lambda c: df[c] if c in df else pd.Series(np.nan, index=df.index)
+    x["k_logit"] = _logit(col("k_mid"))
+    x["pm_minus_k"] = col("pm_px") - col("k_mid")
+    x["k_spread"] = col("k_ask") - col("k_bid")
     for c in ("k_ret_60", "k_ret_300", "k_vol_300", "k_imb_300", "pm_imb_300"):
-        x[c] = df[c] if c in df else np.nan
-    x["espn_logit"] = _logit(df["espn_home_wp"])
+        x[c] = col(c)
+    x["espn_logit"] = _logit(col("espn_home_wp"))
     return x
 
 
@@ -134,6 +135,9 @@ def train_and_backtest(league: League, test_frac: float = 0.3, latency_s: float 
     both evaluated on the most recent `test_frac` of market dates."""
     mkt = build(league, latency_s=latency_s).dropna(subset=["home_win", "score_diff", "sec_left"]).copy()
     st = state_frame(league).dropna(subset=["home_win", "score_diff", "sec_left"]).copy()
+    # drop preseason games: starters rest and markets behave differently
+    mkt = mkt[mkt["season_type"] != 1] if "season_type" in mkt else mkt
+    st = st[st["season_type"] != 1] if "season_type" in st else st
     mdates = sorted(mkt["date"].astype(str).unique())
     split = mdates[int(len(mdates) * (1 - test_frac))]          # test = market games on/after split
     val_split = mdates[int(len(mdates) * (1 - test_frac) * 0.8)]  # val = last 20% of market train dates

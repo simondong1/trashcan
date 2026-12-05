@@ -153,6 +153,7 @@ def report(league: League, rebuild: bool = True) -> str:
     df = build(league) if rebuild else load(league)
     if df.empty:
         return "no data; run collect first"
+    df = df[df["season_type"] != 1] if "season_type" in df else df  # drop preseason (starters rest)
     fresh = df[df["k_fresh"]] if "k_fresh" in df else df.iloc[:0]
     lines = [f"# {league.key.upper()} in-game market behaviour", "",
              f"rows={len(df):,}  games={df['espn_id'].nunique()}  dates {df['date'].min()}..{df['date'].max()}",
